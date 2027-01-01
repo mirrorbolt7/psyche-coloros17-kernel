@@ -33,8 +33,30 @@ git -C linux apply --check "$PWD/horae.patch" "$PWD/hans.patch"
 git -C linux apply "$PWD/horae.patch" "$PWD/hans.patch"
 cp psyche_frame.c linux/drivers/android/
 printf '\nobj-y += psyche_frame.o hans_help.o hans.o hans_netfilter.o\n' >> linux/drivers/android/Makefile
-sed -i 's/^# CONFIG_ANDROID_VENDOR_HOOKS is not set$/CONFIG_ANDROID_VENDOR_HOOKS=y/' linux/psyche/defconfig
+linux/scripts/config --file linux/psyche/defconfig \
+  --disable FW_CACHE \
+  --enable ANDROID_VENDOR_HOOKS \
+  --enable CPU_FREQ_TIMES \
+  --enable UID_SYS_STATS \
+  --enable IFB \
+  --enable IP_NF_ARPTABLES \
+  --enable IP_NF_ARPFILTER \
+  --enable IP_NF_ARP_MANGLE \
+  --enable IP_NF_SECURITY \
+  --enable IP_NF_TARGET_NETMAP \
+  --enable IP_NF_TARGET_REDIRECT \
+  --enable NETFILTER_XT_MATCH_QUOTA2 \
+  --enable NETFILTER_XT_MATCH_QUOTA2_LOG \
+  --enable NETFILTER_XT_TARGET_TPROXY \
+  --enable NETFILTER_XT_TARGET_TRACE \
+  --enable HID_PLAYSTATION \
+  --enable PLAYSTATION_FF \
+  --enable ZRAM_ANDROID_IOCTL \
+  --enable FUSE_BPF \
+  --enable CGROUP_PIDS \
+  --enable CGROUP_FAVOR_DYNMODS
 grep -qx 'CONFIG_ANDROID_VENDOR_HOOKS=y' linux/psyche/defconfig
+grep -qx '# CONFIG_FW_CACHE is not set' linux/psyche/defconfig
 sed -i '/ olddefconfig$/a "${kmake[@]}" O="$BUILD" -j"$JOBS" drivers/android/psyche_frame.o drivers/android/hans.o drivers/android/hans_help.o drivers/android/hans_netfilter.o drivers/android/vendor_hooks.o' linux/build-psyche.sh
 sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-psyche-cos17"/' linux/psyche/defconfig
 {
