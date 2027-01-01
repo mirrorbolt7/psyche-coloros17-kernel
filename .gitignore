@@ -1,0 +1,9 @@
+/clang/
+/clang.tar.gz
+/linux/
+/logs/
+/dist/
+/modules/
+__pycache__/
+*.img
+*.zip
