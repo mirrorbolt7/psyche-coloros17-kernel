@@ -31,9 +31,20 @@ After extracting the artifact, run `sha256sum -c SHA256SUMS` from its directory.
 
 ## Donor selection
 
+The [OnePlus 13s India stable ColorOS 17 release](https://community.oneplus.com/thread/2244666337869692936) is a candidate for an Indian software port. Use a full CPH2723 package for the framework and applications. Keep the 12X hardware stack. Check native libraries against the Snapdragon 870 CPU instruction set, service dependencies against the device VINTF manifests, and frame calls against the driver subset above. The published 13s Android 16 interface provides a starting point. Compatibility with the 13s Android 17 ROM remains untested.
+
 The [Chinese OnePlus Ace 3V](https://www.oneplus.com/cn/ace-3v/specs) is a candidate for framework and app integration. It appears on the [ColorOS 17 upgrade plan](https://www.coloros.com/upgrade/) and offers the same discrete 60/90/120 Hz settings as this board. Preserve [Xiaomi 12X](https://www.mi.com/global/product/xiaomi-12x/specs/) display geometry, cutout, fingerprint position, hardware services, firmware and board-specific drivers. The donor uses a different SoC and 2772 × 1240 display. Adapt overlays to 2400 × 1080. The [Ace 3V Android 16 header](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm7675/blob/136f9a176b460180a38b2b5b4ee5678b3d7fa6a3/vendor/oplus/kernel/cpu/uad/ua_ioctl/frame_ioctl.h) agrees on the two ioctl numbers, payload layout and stage values used here. Confirm these against actual Android 17 userspace before relying on them.
 
 Run `python donor_check.py /path/to/extracted-partitions > donor-report.json` on an extracted full ROM with directories such as `system/`, `product/`, `my_product/` and `system_ext/`. Keep the report private. This offline tool inventories build properties and literal vendor interface names in ELF, raw DEX and selected configuration files. It skips module directories, symlinks, compressed apps and images. Verify the SDK and build identity manually. Review each unverified reference against its caller, the expected driver, access policy and possible fallbacks. Strings alone cannot prove a runtime dependency or detect paths built dynamically. A successful scan only means the files were read. No Ace 3V Android 17 ROM has been validated.
+
+## Verified build
+
+[Run 3](https://github.com/mirrorbolt7/psyche-coloros17-kernel/actions/runs/53132086024) compiled commit `0d35cc30eb319c421abfa962e854ec4b8180094e` with Clang 18.1.3. The 39,147,528-byte ARM64 Image contains the board DTB. All 96 modules report release `6.18.32-psyche-cos17`. The archive passed independent verification of all 108 entries in SHA256SUMS. The artifact expires on January 15, 2027, and new builds use a different build number.
+
+* ZIP SHA-256 `3ee86f1af1a0a163cf17ab2fdd1e6fc7fdd86eacda139e34cbd733cff5046995`
+* DTB SHA-256 `25b7a404fca06a2033754dda7393d3b47116594e06ec45ad766796450ca61fb7`
+
+Compiler warnings remain in the board drivers. In particular, [camera HFI](https://github.com/hanliu660-gif/android_kernel_xiaomi_psyche/blob/e871ffd08c10921f5950f89bd72f9730d179f2eb/psyche/external/ext-camera/drivers/cam_icp/hfi.c#L273-L440) allocates variable-length packets with a declared one-word trailing array. Clang flags indexing beyond that declared bound. The reviewed allocations include the extra payload, but the code still needs runtime validation. Test camera and touch initialization, capture, resume and long sessions on hardware.
 
 ## ROM integration and testing
 
