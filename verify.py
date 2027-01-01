@@ -17,7 +17,7 @@ def check_config(config):
         UCLAMP_TASK_GROUP CPU_FREQ_GOV_SCHEDUTIL CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
         HIGH_RES_TIMERS ARM_QCOM_CPUFREQ_HW QCOM_TSENS CHARGER_LN8000_PSYCHE
         PSYCHE_PD_CP_MANAGER SCSI_UFS_QCOM SCSI_UFS_CRYPTO DRM_MSM
-        QCOM_SCM MHI_BUS ANDROID_BINDER_IPC ANDROID_BINDERFS PROC_FS
+        QCOM_SCM MHI_BUS ANDROID_BINDER_IPC ANDROID_BINDERFS PROC_FS ANDROID_VENDOR_HOOKS
         USERFAULTFD BPF_SYSCALL BPF_JIT CGROUP_BPF PSI MEMCG CGROUP_FREEZER
         DM_USER DM_DEFAULT_KEY DM_VERITY FS_VERITY FS_ENCRYPTION F2FS_FS
         F2FS_FS_COMPRESSION EROFS_FS EROFS_FS_ZIP EROFS_FS_SECURITY
@@ -46,6 +46,7 @@ def main(root):
     require(all(x in image for x in (b"oplus_frame_boost", b"psyche_stats", b"shell-temp")),
             "Frame and Horae endpoints linked")
     symbols = (root/"System.map").read_text()
+    require(b"oplus_hans" in image and "hans_core_init" in symbols, "Hans linked")
     require(not re.search(r"\b(?:sched_walt|walt_|waltgov)", symbols, re.I), "no WALT symbols")
     expected = (root/"modules.list").read_text().splitlines()
     modules = sorted((root/"modules").glob("*.ko"))

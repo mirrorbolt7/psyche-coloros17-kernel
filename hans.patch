@@ -1,0 +1,295 @@
+--- a/drivers/android/hans.c
++++ b/drivers/android/hans.c
+@@ -25,7 +25,7 @@
+ #define NETLINK_PORT_HANS        (0x15356)
+ #define PRINT_LIMIT              (1000)
+ 
+-static atomic_t hans_deamon_port;
++static atomic_t hans_deamon_port = ATOMIC_INIT(-1);
+ static unsigned long log_jiffies = 0;
+ static int hans_handler(struct sk_buff *skb, struct genl_info *info);
+ int g_skip_trans_binder_reply = 1;
+@@ -140,11 +140,11 @@
+         int ret = 0;
+         void *head;
+         size_t size;
+-        struct hans_message data;
++        struct hans_message data = {};
+         struct sk_buff *skb = NULL;
+ 
+         if (atomic_read(&hans_deamon_port) == -1) {
+-                pr_err("%s: hans_deamon_port invalid!\n", __func__);
++                /* No listener yet. Do not flood the log. */
+                 return HANS_ERROR;
+         }
+ 
+@@ -183,7 +183,7 @@
+         genlmsg_end(skb, head);
+ 
+         if ((ret = genlmsg_unicast(&init_net, skb, (u32)atomic_read(&hans_deamon_port))) < 0) {
+-                pr_err("%s: genlmsg_unicast failed! err = %d\n", __func__ , ret);
++                pr_err_ratelimited("%s: genlmsg_unicast failed! err = %d\n", __func__ , ret);
+                 return HANS_ERROR;
+         }
+ 
+@@ -231,18 +231,18 @@
+ 		pr_err("%s: portid = %d invalid!\n", __func__, data->port);
+ 		return HANS_ERROR;
+ 	}
+-	if (data->type >= TYPE_MAX) {
++	if (data->type < 0 || data->type >= TYPE_MAX) {
+ 		pr_err("%s: type = %d invalid!\n", __func__, data->type);
+ 		return HANS_ERROR;
+ 	}
+-	if (atomic_read(&hans_deamon_port) == -1 && data->type != LOOP_BACK) {
++	if (data->type != LOOP_BACK && (u32)atomic_read(&hans_deamon_port) != info->snd_portid) {
+ 		pr_err("%s: handshake not setup, type = %d!\n", __func__, data->type);
+ 		return HANS_ERROR;
+ 	}
+ 
+ 	switch (data->type) {
+ 	case LOOP_BACK:  /*Loop back message, only for native deamon and kernel handshake*/
+-		atomic_set(&hans_deamon_port, data->port);
++		atomic_set(&hans_deamon_port, info->snd_portid);
+ 		hans_report(LOOP_BACK, -1, -1, -1, -1, "loop back", CPUCTL_VERSION);
+ 		printk(KERN_ERR "%s: --> LOOP_BACK, port = %d\n", __func__, data->port);
+ 		hans_kern_support_cgrpv2();
+@@ -344,7 +344,7 @@
+ {
+         if (genl_register_family(&hans_genl_family) != 0) {
+                 pr_err("%s: genl_register_family error!\n", __func__);
+-		goto genl_failed;
++		return HANS_ERROR;
+         }
+ 
+ 	if(register_hans_vendor_hooks() != 0) {
+@@ -365,7 +365,6 @@
+ nf_failed:
+ vh_failed:
+ 	unregister_hans_vendor_hooks();
+-genl_failed:
+ 	genl_unregister_family(&hans_genl_family);
+ 	return HANS_ERROR;
+ }
+--- a/drivers/android/hans.h
++++ b/drivers/android/hans.h
+@@ -23,7 +23,10 @@
+ #include <trace/hooks/signal.h>
+ #include <linux/version.h>
+ #include <linux/sched/cputime.h>
++#include <linux/sched/signal.h>
++#if defined(CONFIG_CFS_BANDWIDTH)
+ #include "../../kernel/sched/sched.h"
++#endif
+ #include "../../drivers/android/binder_internal.h"
+ #include "../../drivers/android/binder_alloc.h"
+ 
+--- a/drivers/android/hans_help.c
++++ b/drivers/android/hans_help.c
+@@ -9,8 +9,8 @@
+ #include <linux/ktime.h>
+ #include "hans.h"
+ 
+-struct hlist_head *binder_procs = NULL;
+-struct mutex *binder_procs_lock = NULL;
++static struct hlist_head *binder_procs;
++static struct mutex *binder_procs_lock;
+ 
+ /**
+  * binder_inner_proc_lock() - Acquire inner lock for given binder_proc
+@@ -82,20 +82,14 @@
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0))
+ void binder_preset_handler(void *data, struct hlist_head *hhead, struct mutex *lock, struct binder_proc *proc)
+ {
+-	if (binder_procs == NULL)
+-		binder_procs = hhead;
+-
+-	if (binder_procs_lock == NULL)
+-		binder_procs_lock = lock;
++	WRITE_ONCE(binder_procs, hhead);
++	smp_store_release(&binder_procs_lock, lock);
+ }
+ #else
+ void binder_preset_handler(void *data, struct hlist_head *hhead, struct mutex *lock)
+ {
+-	if (binder_procs == NULL)
+-		binder_procs = hhead;
+-
+-	if (binder_procs_lock == NULL)
+-		binder_procs_lock = lock;
++	WRITE_ONCE(binder_procs, hhead);
++	smp_store_release(&binder_procs_lock, lock);
+ }
+ #endif
+ 
+@@ -220,12 +214,12 @@
+ 	if (is_async
+ 		&& (alloc->free_async_space < 3 * (size + sizeof(struct binder_buffer))
+ 		|| (alloc->free_async_space < 100*1024))) {
+-		rcu_read_lock();
+-		p = find_task_by_vpid(alloc->pid);
+-		rcu_read_unlock();
++		p = find_get_task_by_vpid(alloc->pid);
+ 		if (p != NULL && is_frozen_tg(p)) {
+ 			hans_report(ASYNC_BINDER, task_tgid_nr(current), task_uid(current).val, task_tgid_nr(p), task_uid(p).val, "free_buffer_full", -1);
+ 		}
++		if (p)
++			put_task_struct(p);
+ 	}
+ 	//should_fail is used by stability team to control whether this alloc should be prevented, hans should not use should_fail
+ 	//*should_fail = false;
+@@ -247,12 +241,12 @@
+ 	if (is_async
+ 		&& (alloc->free_async_space < 3 * (size + sizeof(struct binder_buffer))
+ 		|| (alloc->free_async_space < 100*1024))) {
+-		rcu_read_lock();
+-		p = find_task_by_vpid(alloc->pid);
+-		rcu_read_unlock();
++		p = find_get_task_by_vpid(alloc->pid);
+ 		if (p != NULL && is_frozen_tg(p)) {
+ 			hans_report(ASYNC_BINDER, task_tgid_nr(current), task_uid(current).val, task_tgid_nr(p), task_uid(p).val, "free_buffer_full", -1);
+ 		}
++		if (p)
++			put_task_struct(p);
+ 	}
+ }
+ #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
+@@ -266,12 +260,12 @@
+ 	if (is_async
+ 		&& (alloc->free_async_space < 3 * (size + sizeof(struct binder_buffer))
+ 		|| (alloc->free_async_space < 100*1024))) {
+-		rcu_read_lock();
+-		p = find_task_by_vpid(alloc->pid);
+-		rcu_read_unlock();
++		p = find_get_task_by_vpid(alloc->pid);
+ 		if (p != NULL && is_frozen_tg(p)) {
+ 			hans_report(ASYNC_BINDER, task_tgid_nr(current), task_uid(current).val, task_tgid_nr(p), task_uid(p).val, "free_buffer_full", -1);
+ 		}
++		if (p)
++			put_task_struct(p);
+ 	}
+ }
+ #endif
+@@ -299,32 +293,11 @@
+ 
+ }
+ 
+-/* to adapt "fg_todo" binder proc in worklist */
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0))
++/* Upstream Binder has no Oplus private foreground list. */
+ static inline struct list_head *get_proc_fg_todo_list(struct binder_proc *proc)
+ {
+-	struct oplus_binder_proc *obp = NULL;
+-
+-	if (IS_ERR_OR_NULL(proc)) {
+-		return NULL;
+-	}
+-
+-	obp = (struct oplus_binder_proc *)(proc->android_oem_data1);
+-	if (IS_ERR_OR_NULL(obp)) {
+-		return NULL;
+-	}
+-	if (obp->fg_inited)
+-		return (&obp->fg_todo);
+-	else
+-		return NULL;
+-}
+-
+-#else
+-static inline struct list_head *get_proc_fg_todo_list(struct binder_proc *proc)
+-{
+ 	return NULL;
+ }
+-#endif
+ 
+ static void get_uid_pid(int *from_pid, int *from_uid, int *to_pid, int *to_uid, struct binder_transaction *tr)
+ {
+@@ -762,7 +735,11 @@
+ {
+ 	struct binder_proc *proc;
+ 
+-	mutex_lock(binder_procs_lock);
++	struct mutex *lock = smp_load_acquire(&binder_procs_lock);
++
++	if (!lock)
++		return;
++	mutex_lock(lock);
+ 	hlist_for_each_entry(proc, binder_procs, proc_node) {
+ 		if (proc != NULL && (proc->tsk != NULL) && (task_uid(proc->tsk).val == uid)) {
+ 			if (check_type == FROZEN_BINDER_ALL) {
+@@ -772,6 +749,6 @@
+ 			}
+ 		}
+ 	}
+-	mutex_unlock(binder_procs_lock);
+-}
+-
++	mutex_unlock(lock);
++}
++
+--- a/drivers/android/hans_netfilter.c
++++ b/drivers/android/hans_netfilter.c
+@@ -240,10 +240,7 @@
+ 
+ static inline uid_t sock2uid(struct sock *sk)
+ {
+-	if(sk && sk->sk_socket)
+-		return SOCK_INODE(sk->sk_socket)->i_uid.val;
+-	else
+-		return 0;
++	return READ_ONCE(sk->sk_uid.val);
+ }
+ 
+ void hans_network_cmd_parse(uid_t uid, int persistent, enum pkg_cmd cmd)
+@@ -312,6 +309,8 @@
+ 	uid = sock2uid(sk);
+ 	if (uid < MIN_USERAPP_UID) return NF_ACCEPT;
+ 
++	if (!pskb_may_pull(skb, skb_transport_offset(skb) + sizeof(struct tcphdr)))
++		return NF_ACCEPT;
+ 	hans_save_persistent_uid_info_hash(uid, skb);
+ 
+ 	/* Find the monitored UID and clear it from the monitored arry */
+@@ -344,38 +343,14 @@
+ 
+ void hans_netfilter_deinit(void)
+ {
+-	struct net *net;
+-
+-	rtnl_lock();
+-	for_each_net(net) {
+-		nf_unregister_net_hooks(net, hans_nf_ops, ARRAY_SIZE(hans_nf_ops));
+-	}
+-	rtnl_unlock();
++	nf_unregister_net_hooks(&init_net, hans_nf_ops, ARRAY_SIZE(hans_nf_ops));
+ }
+ 
+ int hans_netfilter_init(void)
+ {
+-	struct net *net = NULL;
+-	int err = 0;
+-
+ 	spin_lock_init(&map_lock);
+ 	hash_init(uid_map);
+ 	hash_init(p_uid_map);
+-
+-	rtnl_lock();
+-	for_each_net(net) {
+-		err = nf_register_net_hooks(net, hans_nf_ops, ARRAY_SIZE(hans_nf_ops));
+-		if (err != 0) {
+-			pr_err("%s: register netfilter hooks failed!\n", __func__);
+-			break;
+-		}
+-	}
+-	rtnl_unlock();
+-
+-	if (err != 0) {
+-		hans_netfilter_deinit();
+-		return HANS_ERROR;
+-	}
+-	return HANS_NOERROR;
+-}
+-
++	return nf_register_net_hooks(&init_net, hans_nf_ops, ARRAY_SIZE(hans_nf_ops))
++		? HANS_ERROR : HANS_NOERROR;
++}

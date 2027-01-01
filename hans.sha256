@@ -1,0 +1,4 @@
+db57cf985434c1421e51d05bb7a21a368843b88d3d275c2c3ae4000145428071  drivers/android/hans.c
+a71204de50fe0756447acabcfb7aa9bc8450ae0386666b6c5c6b0b4b577b01ab  drivers/android/hans.h
+be7eca1b88093dae156b47c9fa8bfeaa3df71ccb0a927e3b028cc1a521a37ab1  drivers/android/hans_help.c
+96891d660b10c297a2a735bd1b41276eb345672501b8ef785f94b79e53319975  drivers/android/hans_netfilter.c

@@ -3,11 +3,11 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/kernel.yml', 'build.sh', 'verify.py', 'psyche_frame.c', '*.patch', 'modules.list']
+    paths: ['.github/workflows/kernel.yml', 'build.sh', 'verify.py', 'psyche_frame.c', '*.patch', 'hans.sha256', 'modules.list']
 permissions:
   contents: read
 concurrency:
-  group: psyche-618-${{ github.ref }}
+  group: psyche-618-hans-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   kernel:
