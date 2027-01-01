@@ -2,55 +2,49 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 cd "$(dirname "$0")"
-base=$PWD
 mkdir -p logs
 mkdir dist
 exec > >(tee logs/build.log) 2>&1
-rev=1b1c47e020c6f5ba4528e1dd60e0cc910d7db133
+export LC_ALL=C PATH="/usr/lib/llvm-18/bin:$PATH"
+export KBUILD_BUILD_USER=psyche KBUILD_BUILD_HOST=cos17
+board=e871ffd08c10921f5950f89bd72f9730d179f2eb
+oneplus=6d7ebcd4fa1799bfa2b3199ad62ab3a42db868fd
 git init -q linux
-git -C linux fetch --depth=1 https://github.com/Stefan-Atanasov/kernel_xiaomi_pipa_cos17.git "$rev"
+git -C linux fetch --depth 1 https://github.com/hanliu660-gif/android_kernel_xiaomi_psyche.git "$board"
 git -C linux checkout -q --detach FETCH_HEAD
-test "$(git -C linux rev-parse HEAD)" = "$rev"
-git -C linux apply --check "$base/display.patch"
-git -C linux apply "$base/display.patch"
-mkdir clang
-curl -fLSs --retry 4 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz -o clang.tar.gz
-tar xzf clang.tar.gz -C clang
-export PATH="$base/clang/bin:$PATH"
+test "$(git -C linux rev-parse HEAD)" = "$board"
+test "$(make -s -C linux kernelversion)" = 6.18.32
+export KBUILD_BUILD_TIMESTAMP="$(git -C linux show -s --format=%cD HEAD)"
+cmp modules.list linux/psyche/modules.list
+grep -q pick_eevdf linux/kernel/sched/fair.c
+if git -C linux grep -iE 'CONFIG_[A-Z0-9_]*WALT|walt_sched|sched_walt' -- kernel/sched; then
+  echo 'Unexpected WALT code' >&2
+  exit 1
+fi
+header=linux/drivers/android/psyche_frame_ioctl.h
+curl -fsSL --retry 4 "https://raw.githubusercontent.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750/$oneplus/vendor/oplus/kernel/cpu/uad/ua_ioctl/frame_ioctl.h" -o "$header"
+echo "cc44f6af8fe0af77e8aa3f3e3fed322819f647c0d852db30c8b01f3b9b138e11  $header" | sha256sum -c -
+git -C linux apply --check "$PWD/horae.patch"
+git -C linux apply "$PWD/horae.patch"
+cp psyche_frame.c linux/drivers/android/
+printf '\nobj-y += psyche_frame.o\n' >> linux/drivers/android/Makefile
+sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-psyche-cos17"/' linux/psyche/defconfig
 {
-  echo "kernel $rev"
-  echo "builder $(git rev-parse HEAD)"
-  sha256sum clang.tar.gz clang/bin/clang psyche.config display.patch
+  echo "board=$board"
+  echo "oneplus=$oneplus"
+  echo "builder=$(git rev-parse HEAD)"
   clang --version
-  ld.lld --version
+  dtc --version
+  sha256sum "$header" psyche_frame.c horae.patch modules.list
 } | tee dist/manifest.txt
-cd linux
-export ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
-export KBUILD_BUILD_USER=psyche KBUILD_BUILD_HOST=cos17 KBUILD_BUILD_VERSION=1
-export KBUILD_BUILD_TIMESTAMP="$(git show -s --format=%cD HEAD)"
-unset LOCALVERSION
-args=(O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LOCALVERSION=)
-mkdir out
-c=arch/arm64/configs/vendor
-scripts/kconfig/merge_config.sh -m -O out "$c/kona-perf_defconfig" "$c/xiaomi/sm8250-common.config" "$c/xiaomi/psyche.config" "$base/psyche.config" > "$base/logs/merge.log"
-make "${args[@]}" olddefconfig
-cp out/.config "$base/logs/kernel.config"
-python3 "$base/audit.py" out/.config "$base/psyche.config" | tee "$base/logs/audit.txt"
-make "${args[@]}" -j"$(nproc)" Image Image.gz dtbs modules
-boot=out/arch/arm64/boot
-trees=$boot/dts/vendor/qcom
-for file in "$boot"/Image{,.gz} "$trees"/{kona,kona-v2,kona-v2.1}.dtb "$trees/psyche-sm8250-overlay.dtbo"; do
-  test -s "$file"
-  cp "$file" "$base/dist/"
-done
-gzip -dc "$boot/Image.gz" | cmp - "$boot/Image"
-cp out/.config "$base/dist/kernel.config"
-cp out/{Module.symvers,System.map} "$base/dist/"
-cp "$base/logs/audit.txt" "$base/dist/"
-make "${args[@]}" INSTALL_MOD_PATH="$base/modules" INSTALL_MOD_STRIP=1 modules_install
-find "$base/modules" -type l -delete
-tar -C "$base/modules" -czf "$base/dist/modules.tar.gz" .
-cat out/include/config/kernel.release | tee -a "$base/dist/manifest.txt"
-cd "$base/dist"
-sha256sum * > SHA256SUMS
-sha256sum -c SHA256SUMS
+bash linux/build-psyche.sh
+cp -r linux/out/{Image,modules,sm8250-xiaomi-psyche-6.18.dtb} dist/
+cp linux/out/kernel/.config dist/kernel.config
+cp linux/out/kernel/{System.map,Module.symvers,modules.builtin,modules.builtin.modinfo} dist/
+cp linux/out/kernel/include/config/kernel.release dist/
+cp modules.list dist/
+gzip -n -c dist/Image > dist/Image.gz
+python3 verify.py dist | tee dist/checks.txt
+cd dist
+find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+sha256sum --quiet -c SHA256SUMS

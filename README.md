@@ -1,3 +1,3 @@
-# Xiaomi 12X · ColorOS 17 kernel
+# Mi 12X · ColorOS 17 · Linux 6.18.32
 
-Experimental SM8250 build for the `psyche` port. See Actions for kernel binaries and the resolved configuration. No hardware validation yet.
+Source build for Xiaomi psyche with EEVDF, schedutil and a bounded OnePlus frame hint driver. Experimental. The kernel requires matching firmware, a 6.18-compatible vendor stack, module loading and ramdisks. No flashable images are produced.

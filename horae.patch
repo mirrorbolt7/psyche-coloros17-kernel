@@ -1,0 +1,47 @@
+--- a/drivers/thermal/thermal_core.c
++++ b/drivers/thermal/thermal_core.c
+@@ -1962,37 +1962,18 @@
+ static DEFINE_MUTEX(psyche_shell_temp_lock);
+ static int psyche_shell_temps[3] = { -1, -1, -1 };
+ 
+-static int psyche_read_tz_fallback(const char *tz_name, int fallback)
+-{
+-	struct thermal_zone_device *tz;
+-	int temp = fallback;
+-
+-	tz = thermal_zone_get_zone_by_name(tz_name);
+-	if (!IS_ERR(tz))
+-		thermal_zone_get_temp(tz, &temp);
+-	return temp;
+-}
+-
++/* OnePlusOSS 13s Horae ABI: report the highest userspace shell reading.
++ * This telemetry endpoint is independent of hardware thermal mitigation.
++ */
+ static int psyche_shell_temp_show(struct seq_file *m, void *v)
+ {
+-	static const char * const names[3] = {
+-		"shell_front", "shell_frame", "shell_back",
+-	};
+-	static const char * const tz_fallbacks[3] = {
+-		"skin-thermal", "skin-msm-thermal", "quiet-thermal",
+-	};
+-	int vals[3], i;
++	int peak = 0, i;
+ 
+ 	mutex_lock(&psyche_shell_temp_lock);
+-	for (i = 0; i < 3; i++)
+-		vals[i] = psyche_shell_temps[i];
++	for (i = 0; i < ARRAY_SIZE(psyche_shell_temps); i++)
++		peak = max(peak, psyche_shell_temps[i]);
+ 	mutex_unlock(&psyche_shell_temp_lock);
+-
+-	for (i = 0; i < 3; i++) {
+-		if (vals[i] < 0)
+-			vals[i] = psyche_read_tz_fallback(tz_fallbacks[i], 25000);
+-		seq_printf(m, "%s\t%d\n", names[i], vals[i]);
+-	}
++	seq_printf(m, "%d", peak);
+ 	return 0;
+ }
+ 
