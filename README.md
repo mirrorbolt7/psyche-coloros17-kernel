@@ -39,9 +39,9 @@ Run `python donor_check.py /path/to/extracted-partitions > donor-report.json` on
 
 ## Verified build
 
-[Run 3](https://github.com/mirrorbolt7/psyche-coloros17-kernel/actions/runs/53132086024) compiled commit `0d35cc30eb319c421abfa962e854ec4b8180094e` with Clang 18.1.3. The 39,147,528-byte ARM64 Image contains the board DTB. All 96 modules report release `6.18.32-psyche-cos17`. The archive passed independent verification of all 108 entries in SHA256SUMS. The artifact expires on January 15, 2027, and new builds use a different build number.
+[Run 4](https://github.com/mirrorbolt7/psyche-coloros17-kernel/actions/runs/53138873404) compiled commit `6bd9ad61bd834577b431483ea3fc124cbad4ea7d` with Clang 18.1.3. The 39,219,208-byte ARM64 Image contains the board DTB. All 96 modules report release `6.18.32-psyche-cos17`. The archive passed independent verification of all 108 entries in SHA256SUMS and aligns with Android 17 `b/android-6.12` (258/260 base, 5/6 conditional; only 6.18-removed/renamed symbols differ) plus `ZRAM_ANDROID_IOCTL`, `FUSE_BPF`, `CGROUP_PIDS` and `CGROUP_FAVOR_DYNMODS` with `FW_CACHE` disabled. The artifact expires on January 15, 2027, and new builds use a different build number.
 
-* ZIP SHA-256 `3ee86f1af1a0a163cf17ab2fdd1e6fc7fdd86eacda139e34cbd733cff5046995`
+* ZIP SHA-256 `0e70ad41315bac47bda8a3b763366ef66818a04d9a072b955df2256fb0494eae`
 * DTB SHA-256 `25b7a404fca06a2033754dda7393d3b47116594e06ec45ad766796450ca61fb7`
 
 Compiler warnings remain in the board drivers. In particular, [camera HFI](https://github.com/hanliu660-gif/android_kernel_xiaomi_psyche/blob/e871ffd08c10921f5950f89bd72f9730d179f2eb/psyche/external/ext-camera/drivers/cam_icp/hfi.c#L273-L440) allocates variable-length packets with a declared one-word trailing array. Clang flags indexing beyond that declared bound. The reviewed allocations include the extra payload, but the code still needs runtime validation. Test camera and touch initialization, capture, resume and long sessions on hardware.
